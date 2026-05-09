@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="drawio" version="26.0.0">
+  <diagram name="sound_detect 工作流程">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="2" value="开始 / 上电后初始化" style="ellipse;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="430" y="20" width="240" height="50" as="geometry" />
+        </mxCell>
+
+        <mxCell id="3" value="恢复基础门限并清空运行状态&#xa;目的：避免上次运行残留影响本次检测" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="370" y="100" width="360" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="4" value="关闭指示灯并输出初始化日志&#xa;目的：明确“当前默认无声”" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="370" y="200" width="360" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="5" value="收到一帧输入&#xa;四路采样 + 本帧 TDOA 可信度/有效标记" style="shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="360" y="300" width="380" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="6" value="输入是否完整且样本数 &gt; 0？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="430" y="420" width="240" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="7" value="记录输入异常并丢弃本帧&#xa;目的：防止空指针/无效计算" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="760" y="430" width="300" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="8" value="四通道分别去直流后计算 RMS&#xa;并取最大值作为当前帧声音能量" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="350" y="550" width="400" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="9" value="是否为首个有效帧？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="430" y="670" width="240" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="10" value="把“当前帧能量”同时作为&#xa;滤波初值和噪声底初值&#xa;目的：快速建立可用基线" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="760" y="660" width="300" height="95" as="geometry" />
+        </mxCell>
+
+        <mxCell id="11" value="使用一阶平滑更新能量&#xa;目的：抑制瞬时波动，减少误触发" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="120" y="660" width="280" height="95" as="geometry" />
+        </mxCell>
+
+        <mxCell id="12" value="更新“原始能量值 / 平滑能量值”供外部读取" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="350" y="800" width="400" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="13" value="当前平滑能量是否低于&#xa;“可疑有声上界”？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="430" y="900" width="240" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="14" value="缓慢更新噪声底&#xa;目的：跟踪环境变化，但避免被强声污染" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="760" y="910" width="300" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="15" value="保持噪声底不变&#xa;目的：在强声段保护基线" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="120" y="910" width="260" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="16" value="基于噪声底生成“开门限/关门限”并修正边界&#xa;目的：形成稳定滞回区间（防抖动来回跳）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="320" y="1030" width="460" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="17" value="按滞回规则得到“候选状态”&#xa;无声→超过开门限才转有声&#xa;有声→低于关门限才转无声" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="320" y="1140" width="460" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="18" value="候选状态为“有声”吗？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="430" y="1265" width="240" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="19" value="检查本帧 TDOA 是否有效且可信" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1265" width="300" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="20" value="低可信累计 +1（饱和）&#xa;连续异常达到上限时撤销“有声”" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="1110" y="1260" width="300" height="85" as="geometry" />
+        </mxCell>
+
+        <mxCell id="21" value="低可信累计清零&#xa;目的：可信定位时保持响应灵敏" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1370" width="300" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="22" value="候选状态为“无声”时&#xa;直接清零低可信累计&#xa;避免跨片段误惩罚" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="120" y="1270" width="280" height="85" as="geometry" />
+        </mxCell>
+
+        <mxCell id="23" value="最终状态与上一帧相比是否发生翻转？" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="430" y="1410" width="240" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="24" value="从无声→有声：点亮 LED&#xa;输出“检测到声音”日志" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1460" width="300" height="75" as="geometry" />
+        </mxCell>
+
+        <mxCell id="25" value="从有声→无声：熄灭 LED&#xa;输出“声音消失”日志" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="760" y="1560" width="300" height="75" as="geometry" />
+        </mxCell>
+
+        <mxCell id="26" value="状态未翻转：保持当前状态&#xa;不重复点灯/打日志（减少噪声）" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="120" y="1460" width="280" height="75" as="geometry" />
+        </mxCell>
+
+        <mxCell id="27" value="本帧处理结束&#xa;外部可读取：是否有声 / 最近能量值" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="410" y="1620" width="280" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="100" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="2" target="3"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="101" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="3" target="4"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="102" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="4" target="5"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="103" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="5" target="6"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="104" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="6" target="7"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="105" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="6" target="8"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="106" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="8" target="9"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="107" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="9" target="10"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="108" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="9" target="11"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="109" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="10" target="12"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="910" y="830" /></Array></mxGeometry></mxCell>
+        <mxCell id="110" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="11" target="12"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="260" y="830" /></Array></mxGeometry></mxCell>
+
+        <mxCell id="111" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="12" target="13"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="112" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="13" target="14"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="113" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="13" target="15"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="114" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="14" target="16"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="910" y="1070" /></Array></mxGeometry></mxCell>
+        <mxCell id="115" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="15" target="16"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="250" y="1070" /></Array></mxGeometry></mxCell>
+
+        <mxCell id="116" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="16" target="17"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="117" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="17" target="18"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="118" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="18" target="19"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="119" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="18" target="22"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="120" value="不可信" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="19" target="20"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="121" value="可信" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="19" target="21"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="122" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="20" target="23"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1260" y="1455" /></Array></mxGeometry></mxCell>
+        <mxCell id="123" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="21" target="23"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="910" y="1455" /></Array></mxGeometry></mxCell>
+        <mxCell id="124" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="22" target="23"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="260" y="1455" /></Array></mxGeometry></mxCell>
+
+        <mxCell id="125" value="无变化" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="23" target="26"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="126" value="翻转为有声" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;entryX=0;entryY=0.5;" edge="1" parent="1" source="23" target="24"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="127" value="翻转为无声" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.75;entryX=0;entryY=0.5;" edge="1" parent="1" source="23" target="25"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <mxCell id="128" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="24" target="27"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="910" y="1655" /></Array></mxGeometry></mxCell>
+        <mxCell id="129" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="25" target="27"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="910" y="1655" /></Array></mxGeometry></mxCell>
+        <mxCell id="130" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="26" target="27"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="260" y="1655" /></Array></mxGeometry></mxCell>
+
+        <mxCell id="131" value="等待下一帧" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="1" source="27" target="5">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="300" y="340" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="132" value="直接结束本帧" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;" edge="1" parent="1" source="7" target="27">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="1660" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
