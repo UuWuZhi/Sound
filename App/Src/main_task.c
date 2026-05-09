@@ -49,6 +49,7 @@ static float filtered_angle_y = 0.0f;    // 圆域滤波向量 y
 static uint8_t angle_filter_initialized = 0U;
 static uint8_t angle_valid = 0;           // 角度是否有效
 static float last_distance = -1.0f;       // 距离（cm），<0 表示当前无效
+static uint8_t sound_present_for_ui = 0U; // 最近一帧声音存在状态（供 UI 提示）
 
 /*==============================================================================
  * 函数：将新到达的 ADC 数据解交织并填充通道缓冲区
@@ -101,14 +102,21 @@ void TDOA_OnNewData(const uint16_t *buffer, uint16_t size) {
 static void ProcessTdoa(const TdoaBlock *block) {
     if (block == NULL) return;
 
+#if (APP_MODE == APP_MODE_SINGLE_CHANNEL)
+    SoundDetect_Process(block->ch0, TDOA_FFT_SIZE);
+    angle_valid = 0U;
+    last_distance = -1.0f;
+    sound_present_for_ui = SoundDetect_IsSoundPresent();
+#else
     // 1. 融合多通道 RMS、噪声底和上一次 TDOA 置信度，更新门控状态
     SoundDetect_ProcessMulti(block->ch0, block->ch1, block->ch2, block->ch3, TDOA_FFT_SIZE,
                              TDOA_GetLastConfidence(), TDOA_GetLastSolveValid());
+    sound_present_for_ui = SoundDetect_IsSoundPresent();
 
     // 2. 若有有效声音信号，则计算方位角
-    if (SoundDetect_IsSoundPresent()) {
+    if (sound_present_for_ui) {
         float raw_angle;
-        uint8_t ok = TDOA_GetAngle(block->ch0, block->ch1, block->ch2, block->ch3, &raw_angle);
+        uint8_t ok = TDOA_GetAngle(block->ch0, block->ch1, block->ch2, &raw_angle);
         if (ok) {
             const float raw_rad = raw_angle * DEG_TO_RAD;
             const float raw_x = cosf(raw_rad);
@@ -152,6 +160,7 @@ static void ProcessTdoa(const TdoaBlock *block) {
         last_distance = -1.0f;
         TDOA_ResetDistanceFilter();
     }
+#endif
 }
 
 /*==============================================================================
@@ -169,7 +178,9 @@ void mainTaskInit(void) {
     UI_Init();
 
     // 初始化 TDOA 定位算法
+#if (APP_MODE == APP_MODE_TDOA)
     TDOA_Init();
+#endif
     sample_idx = 0U;
     tdoa_write_block = 0U;
     tdoa_read_block = 0U;
@@ -180,7 +191,10 @@ void mainTaskInit(void) {
     current_angle = 0.0f;
     angle_valid = 0U;
     last_distance = -1.0f;
+    sound_present_for_ui = 0U;
+#if (APP_MODE == APP_MODE_TDOA)
     TDOA_ResetDistanceFilter();
+#endif
 
     // 启动 ADC 的 DMA 循环采集（假设 hadc1 已在 CubeMX 中配置）
     extern ADC_HandleTypeDef hadc1;
@@ -216,7 +230,7 @@ void mainTaskLoop(void) {
     // 每 100ms 刷新一次屏幕（10Hz），避免刷新过快造成视觉闪烁
     if (now - last_display > 100) {
         last_display = now;
-        UI_UpdateDirection(current_angle, last_distance, angle_valid);
+        UI_UpdateDirection(current_angle, last_distance, angle_valid, sound_present_for_ui);
     }
 
 }

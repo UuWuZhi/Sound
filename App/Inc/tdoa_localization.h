@@ -5,23 +5,21 @@
 
 /**
  * @brief 初始化 TDOA 定位模块
- * @note  初始化参数直接读取 app_config.h 中的 TDOA 相关宏配置。
+ * @note  使用固定直角三角形麦克风模型：ch0=直角顶点，ch1=37° 顶点，ch2=53° 顶点。
  */
 void TDOA_Init(void);
 
 /**
- * @brief 根据四通道麦克风数据计算声源方位角（0～360°）
- * @note  具体几何模型由 app_config.h 中 TDOA_GEOMETRY_MODEL 决定。
+ * @brief 根据三通道麦克风数据计算声源方位角（0～360°）
+ * @note  固定几何：|ch0-ch1|=8cm，|ch0-ch2|=6cm，|ch1-ch2|=10cm。
  * @param ch0  PA1 通道时域数据（通常作为参考通道）
  * @param ch1  PA2 通道时域数据
  * @param ch2  PA3 通道时域数据
- * @param ch3  PA4 通道时域数据（正三角形顶点模型下会被忽略）
  * @param angle 输出角度（度），若定位无效则置 -1.0f
  * @return 1 表示角度有效，0 表示无效（信号太弱或时延异常）
  */
 uint8_t TDOA_GetAngle(const uint16_t *ch0, const uint16_t *ch1,
-                      const uint16_t *ch2, const uint16_t *ch3,
-                      float *angle);
+                      const uint16_t *ch2, float *angle);
 float TDOA_GetLastConfidence(void);
 uint8_t TDOA_GetLastSolveValid(void);
 

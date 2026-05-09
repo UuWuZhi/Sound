@@ -8,7 +8,6 @@
 #error "TDOA_FFT_SIZE must be 512 for arm_cfft_sR_q15_len512."
 #endif
 
-static float array_radius_m;
 static float sound_speed_m_s;
 static float sample_rate_hz;
 static uint16_t fft_size;
@@ -45,6 +44,92 @@ static inline q15_t sat_q15(const int32_t x) {
     if (x > Q15_MAX) return (q15_t)Q15_MAX;
     if (x < Q15_MIN) return (q15_t)Q15_MIN;
     return (q15_t)x;
+}
+
+/// <summary>
+/// 在 GCC-PHAT 频域有效频点不足时，使用时域归一化互相关回退估计时延。
+/// </summary>
+/// <param name="sig">待估计信号。</param>
+/// <param name="ref">参考信号。</param>
+/// <param name="valid">输出有效标志。</param>
+/// <param name="confidence">输出置信度（0~1）。</param>
+/// <returns>估计时延（采样点）。</returns>
+static int16_t estimate_delay_time_domain_fallback(const uint16_t *sig, const uint16_t *ref,
+                                                   uint8_t *valid, float *confidence) {
+    if (sig == NULL || ref == NULL || valid == NULL || fft_size == 0U) {
+        if (valid != NULL) {
+            *valid = 0U;
+        }
+        if (confidence != NULL) {
+            *confidence = 0.0f;
+        }
+        return 0;
+    }
+
+    const int32_t len = (int32_t)fft_size;
+    const int32_t win = (int32_t)tau_max_samples;
+    int64_t sum_sig = 0;
+    int64_t sum_ref = 0;
+    for (uint16_t i = 0U; i < fft_size; i++) {
+        sum_sig += sig[i];
+        sum_ref += ref[i];
+    }
+    const int32_t mean_sig = (int32_t)(sum_sig / len);
+    const int32_t mean_ref = (int32_t)(sum_ref / len);
+
+    float best_corr = -1.0f;
+    int32_t best_lag = 0;
+
+    for (int32_t lag = -win; lag <= win; lag++) {
+        int64_t cross = 0;
+        int64_t e_sig = 0;
+        int64_t e_ref = 0;
+
+        int32_t i_start = 0;
+        int32_t i_end = len;
+        if (lag > 0) {
+            i_end = len - lag;
+        } else if (lag < 0) {
+            i_start = -lag;
+        }
+
+        for (int32_t i = i_start; i < i_end; i++) {
+            const int32_t xs = (int32_t)sig[i + lag] - mean_sig;
+            const int32_t xr = (int32_t)ref[i] - mean_ref;
+            cross += (int64_t)xs * xr;
+            e_sig += (int64_t)xs * xs;
+            e_ref += (int64_t)xr * xr;
+        }
+
+        if (e_sig <= 0 || e_ref <= 0) {
+            continue;
+        }
+
+        const float denom = sqrtf((float)e_sig * (float)e_ref);
+        if (denom <= 1e-6f) {
+            continue;
+        }
+        const float corr = (float)cross / denom;
+
+        if (corr > best_corr) {
+            best_corr = corr;
+            best_lag = lag;
+        }
+    }
+
+    if (best_corr < 0.05f) {
+        *valid = 0U;
+        if (confidence != NULL) {
+            *confidence = 0.0f;
+        }
+        return 0;
+    }
+
+    *valid = 1U;
+    if (confidence != NULL) {
+        *confidence = best_corr;
+    }
+    return (int16_t)best_lag;
 }
 
 /// <summary>
@@ -172,37 +257,34 @@ static int16_t gcc_phat_delay_q15(const uint16_t *sig, const uint16_t *ref, uint
 
     for (uint16_t k = 0U; k < fft_size; k++) {
         const uint16_t idx = (uint16_t)(2U * k);
-        const int32_t a_re = fft_buffer_a[idx];
-        const int32_t a_im = fft_buffer_a[idx + 1U];
-        const int32_t b_re = fft_buffer_b[idx];
-        const int32_t b_im = fft_buffer_b[idx + 1U];
+        const int64_t a_re = fft_buffer_a[idx];
+        const int64_t a_im = fft_buffer_a[idx + 1U];
+        const int64_t b_re = fft_buffer_b[idx];
+        const int64_t b_im = fft_buffer_b[idx + 1U];
 
         // X1 * conj(X0)
-        const int32_t re = (a_re * b_re + a_im * b_im) >> Q15_FRAC_BITS;
-        const int32_t im = (a_im * b_re - a_re * b_im) >> Q15_FRAC_BITS;
+        const int64_t re = (a_re * b_re + a_im * b_im);
+        const int64_t im = (a_im * b_re - a_re * b_im);
 
-        const int32_t abs_re = (re >= 0) ? re : -re;
-        const int32_t abs_im = (im >= 0) ? im : -im;
-        const int32_t mag = (abs_re > abs_im) ? abs_re : abs_im;
+        const int64_t abs_re = (re >= 0) ? re : -re;
+        const int64_t abs_im = (im >= 0) ? im : -im;
+        const int64_t mag = (abs_re > abs_im) ? abs_re : abs_im;
+        const int64_t mag_gate = ((int64_t)TDOA_GCC_PHAT_MAG_MIN << Q15_FRAC_BITS);
 
-        if (mag <= TDOA_GCC_PHAT_MAG_MIN) {
+        if (mag <= mag_gate) {
             fft_buffer_a[idx] = 0;
             fft_buffer_a[idx + 1U] = 0;
             continue;
         }
 
-        fft_buffer_a[idx] = sat_q15((re << (Q15_FRAC_BITS - 1)) / mag);
-        fft_buffer_a[idx + 1U] = sat_q15((im << (Q15_FRAC_BITS - 1)) / mag);
+        fft_buffer_a[idx] = sat_q15((int32_t)((re << (Q15_FRAC_BITS - 1U)) / mag));
+        fft_buffer_a[idx + 1U] = sat_q15((int32_t)((im << (Q15_FRAC_BITS - 1U)) / mag));
         valid_bins++;
     }
 
     if (valid_bins < min_valid_bins) {
-        *valid = 0U;
         tdoa_error_count++;
-        if (confidence != NULL) {
-            *confidence = 0.0f;
-        }
-        return 0;
+        return estimate_delay_time_domain_fallback(sig, ref, valid, confidence);
     }
 
     arm_cfft_q15(cfft_instance, fft_buffer_a, 1, 1);
@@ -314,43 +396,20 @@ static float solve_angle_from_rows(const float A[][2], const float *b, const uin
 }
 
 /// <summary>
-/// 正三角形顶点 + 中心模型角度解算（PA1=中心，PA2~PA4=顶点）。
-/// </summary>
-/// <param name="tau1">PA2 相对 PA1 的时延（秒）。</param>
-/// <param name="tau2">PA3 相对 PA1 的时延（秒）。</param>
-/// <param name="tau3">PA4 相对 PA1 的时延（秒）。</param>
-/// <param name="R">阵列半径（米）。</param>
-/// <param name="c">声速（米/秒）。</param>
-/// <returns>方位角（度），失败时返回 -1。</returns>
-static float compute_angle_triangle_center(const float tau1, const float tau2, const float tau3,
-                                           const float R, const float c) {
-    // 正三角形三顶点坐标（0°,120°,240°），中心点为参考通道
-    const float A[3][2] = {
-        {R, 0.0f},
-        {-0.5f * R, 0.8660254f * R},
-        {-0.5f * R, -0.8660254f * R}
-    };
-    const float b[3] = {c * tau1, c * tau2, c * tau3};
-    return solve_angle_from_rows(A, b, 3U);
-}
-
-/// <summary>
-/// 正三角形顶点模型角度解算（PA1~PA3 为顶点，PA1 为参考通道）。
+/// 直角三角形模型角度解算（ch0=直角顶点，ch1=37°顶点，ch2=53°顶点）。
 /// </summary>
 /// <param name="tau21">PA2 相对 PA1 的时延（秒）。</param>
 /// <param name="tau31">PA3 相对 PA1 的时延（秒）。</param>
-/// <param name="R">阵列半径（米）。</param>
 /// <param name="c">声速（米/秒）。</param>
 /// <returns>方位角（度），失败时返回 -1。</returns>
-static float compute_angle_triangle_vertices(const float tau21, const float tau31,
-                                             const float R, const float c) {
-    // 正三角形三顶点坐标（0°,120°,240°），使用顶点 1（PA1）作为参考
-    const float x1 = R;
+static float compute_angle_right_triangle(const float tau21, const float tau31, const float c) {
+    // 坐标系定义：ch0=(0,0), ch1=(8cm,0), ch2=(0,6cm)
+    const float x1 = 0.0f;
     const float y1 = 0.0f;
-    const float x2 = -0.5f * R;
-    const float y2 = 0.8660254f * R;
-    const float x3 = -0.5f * R;
-    const float y3 = -0.8660254f * R;
+    const float x2 = TDOA_MIC_CH0_CH1_DISTANCE_M;
+    const float y2 = 0.0f;
+    const float x3 = 0.0f;
+    const float y3 = TDOA_MIC_CH0_CH2_DISTANCE_M;
 
     const float A[2][2] = {
         {x2 - x1, y2 - y1},
@@ -361,43 +420,12 @@ static float compute_angle_triangle_vertices(const float tau21, const float tau3
 }
 
 /// <summary>
-/// 正方形顶点模型角度解算（PA1~PA4 为顶点，PA1 为参考通道）。
-/// </summary>
-/// <param name="tau21">PA2 相对 PA1 的时延（秒）。</param>
-/// <param name="tau31">PA3 相对 PA1 的时延（秒）。</param>
-/// <param name="tau41">PA4 相对 PA1 的时延（秒）。</param>
-/// <param name="R">阵列半径（米）。</param>
-/// <param name="c">声速（米/秒）。</param>
-/// <returns>方位角（度），失败时返回 -1。</returns>
-static float compute_angle_square_vertices(const float tau21, const float tau31, const float tau41,
-                                           const float R, const float c) {
-    // 正方形四顶点坐标（0°,90°,180°,270°），使用顶点 1（PA1）作为参考
-    const float x1 = R;
-    const float y1 = 0.0f;
-    const float x2 = 0.0f;
-    const float y2 = R;
-    const float x3 = -R;
-    const float y3 = 0.0f;
-    const float x4 = 0.0f;
-    const float y4 = -R;
-
-    const float A[3][2] = {
-        {x2 - x1, y2 - y1},
-        {x3 - x1, y3 - y1},
-        {x4 - x1, y4 - y1}
-    };
-    const float b[3] = {c * tau21, c * tau31, c * tau41};
-    return solve_angle_from_rows(A, b, 3U);
-}
-
-/// <summary>
 /// 初始化 TDOA 定位模块与 FFT 相关状态（配置来自 app_config.h）。
 /// </summary>
 void TDOA_Init(void) {
     float max_baseline_m = 0.0f;
     uint16_t tau_dynamic = 0U;
 
-    array_radius_m = MIC_ARRAY_RADIUS;
     sound_speed_m_s = SOUND_SPEED;
     sample_rate_hz = ADC_SAMPLING_RATE;
     fft_size = TDOA_FFT_SIZE;
@@ -405,15 +433,7 @@ void TDOA_Init(void) {
     tdoa_last_confidence = 0.0f;
     tdoa_last_solve_valid = 0U;
 
-#if (TDOA_GEOMETRY_MODEL == TDOA_GEOMETRY_TRIANGLE_CENTER)
-    max_baseline_m = array_radius_m;
-#elif (TDOA_GEOMETRY_MODEL == TDOA_GEOMETRY_TRIANGLE_VERTICES)
-    max_baseline_m = 1.7320508f * array_radius_m;  // sqrt(3) * R
-#elif (TDOA_GEOMETRY_MODEL == TDOA_GEOMETRY_SQUARE_VERTICES)
-    max_baseline_m = 2.0f * array_radius_m;
-#else
-    max_baseline_m = array_radius_m;
-#endif
+    max_baseline_m = TDOA_MIC_CH1_CH2_DISTANCE_M;
 
     if (sound_speed_m_s > 1e-6f && sample_rate_hz > 1e-6f && max_baseline_m > 0.0f) {
         tau_dynamic = (uint16_t)ceilf((max_baseline_m / sound_speed_m_s) * sample_rate_hz);
@@ -440,81 +460,38 @@ void TDOA_ResetDistanceFilter(void) {
 }
 
 /// <summary>
-/// 基于四通道输入估计声源方位角。
+/// 基于三通道输入估计声源方位角。
 /// </summary>
 /// <param name="ch0">参考通道数据。</param>
 /// <param name="ch1">通道 1 数据。</param>
 /// <param name="ch2">通道 2 数据。</param>
-/// <param name="ch3">通道 3 数据。</param>
 /// <param name="angle">输出角度（度）。</param>
 /// <returns>成功返回 1，失败返回 0。</returns>
 uint8_t TDOA_GetAngle(const uint16_t *ch0, const uint16_t *ch1,
-                      const uint16_t *ch2, const uint16_t *ch3,
-                      float *angle) {
+                      const uint16_t *ch2, float *angle) {
+    float ang = -1.0f;
     tdoa_last_solve_valid = 0U;
     tdoa_last_confidence = 0.0f;
 
     if (!tdoa_initialized || cfft_instance == NULL || angle == NULL ||
         ch0 == NULL || ch1 == NULL || ch2 == NULL ||
-#if (TDOA_GEOMETRY_MODEL != TDOA_GEOMETRY_TRIANGLE_VERTICES)
-        ch3 == NULL ||
-#endif
         sample_rate_hz <= 1e-6f) {
         tdoa_error_count++;
         return 0;
     }
 
-#if (TDOA_GEOMETRY_MODEL == TDOA_GEOMETRY_TRIANGLE_CENTER)
-    uint8_t v1, v2, v3;
-    float c1 = 0.0f, c2 = 0.0f, c3 = 0.0f;
-    const int16_t d1_samp = gcc_phat_delay_q15(ch1, ch0, &v1, &c1);
-    const int16_t d2_samp = gcc_phat_delay_q15(ch2, ch0, &v2, &c2);
-    const int16_t d3_samp = gcc_phat_delay_q15(ch3, ch0, &v3, &c3);
-    if (!v1 || !v2 || !v3) {
-        *angle = -1.0f;
-        return 0;
-    }
-    const float tau1 = ((float)d1_samp) / sample_rate_hz;
-    const float tau2 = ((float)d2_samp) / sample_rate_hz;
-    const float tau3 = ((float)d3_samp) / sample_rate_hz;
-    const float ang = compute_angle_triangle_center(tau1, tau2, tau3, array_radius_m, sound_speed_m_s);
-    tdoa_last_confidence = c1;
-    if (c2 < tdoa_last_confidence) tdoa_last_confidence = c2;
-    if (c3 < tdoa_last_confidence) tdoa_last_confidence = c3;
-#elif (TDOA_GEOMETRY_MODEL == TDOA_GEOMETRY_TRIANGLE_VERTICES)
     uint8_t v21, v31;
     float c21 = 0.0f, c31 = 0.0f;
     const int16_t d21_samp = gcc_phat_delay_q15(ch1, ch0, &v21, &c21);
     const int16_t d31_samp = gcc_phat_delay_q15(ch2, ch0, &v31, &c31);
-    (void)ch3;
     if (!v21 || !v31) {
         *angle = -1.0f;
         return 0;
     }
     const float tau21 = ((float)d21_samp) / sample_rate_hz;
     const float tau31 = ((float)d31_samp) / sample_rate_hz;
-    const float ang = compute_angle_triangle_vertices(tau21, tau31, array_radius_m, sound_speed_m_s);
+    ang = compute_angle_right_triangle(tau21, tau31, sound_speed_m_s);
     tdoa_last_confidence = (c21 < c31) ? c21 : c31;
-#elif (TDOA_GEOMETRY_MODEL == TDOA_GEOMETRY_SQUARE_VERTICES)
-    uint8_t v21, v31, v41;
-    float c21 = 0.0f, c31 = 0.0f, c41 = 0.0f;
-    const int16_t d21_samp = gcc_phat_delay_q15(ch1, ch0, &v21, &c21);
-    const int16_t d31_samp = gcc_phat_delay_q15(ch2, ch0, &v31, &c31);
-    const int16_t d41_samp = gcc_phat_delay_q15(ch3, ch0, &v41, &c41);
-    if (!v21 || !v31 || !v41) {
-        *angle = -1.0f;
-        return 0;
-    }
-    const float tau21 = ((float)d21_samp) / sample_rate_hz;
-    const float tau31 = ((float)d31_samp) / sample_rate_hz;
-    const float tau41 = ((float)d41_samp) / sample_rate_hz;
-    const float ang = compute_angle_square_vertices(tau21, tau31, tau41, array_radius_m, sound_speed_m_s);
-    tdoa_last_confidence = c21;
-    if (c31 < tdoa_last_confidence) tdoa_last_confidence = c31;
-    if (c41 < tdoa_last_confidence) tdoa_last_confidence = c41;
-#else
-#error "Invalid TDOA_GEOMETRY_MODEL in app_config.h"
-#endif
 
     if (ang < 0) {
         *angle = -1.0f;

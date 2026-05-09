@@ -11,22 +11,49 @@ static uint16_t detect_threshold = SOUND_DETECT_THRESHOLD;
 static const double filter_alpha = FILTER_ALPHA;
 
 /*==================== 自适应门限参数 ====================*/
-/// <summary>噪声底估计的一阶更新系数。</summary>
-#define SOUND_DETECT_NOISE_ALPHA (0.02f)
+#if (APP_MODE == APP_MODE_SINGLE_CHANNEL)
+/// <summary>单通道模式：噪声底上升时使用更慢的更新系数，避免把稳定窄带声源学成噪声。</summary>
+#define SOUND_DETECT_NOISE_ALPHA_UP (0.006f)
+/// <summary>单通道模式：噪声底下降时使用更快的更新系数，加快声源关闭后的恢复。</summary>
+#define SOUND_DETECT_NOISE_ALPHA_DOWN (0.05f)
+/// <summary>单通道模式：进入“有声”状态时噪声底放大倍率。</summary>
+#define SOUND_DETECT_ON_RATIO (1.60f)
+/// <summary>单通道模式：退出“有声”状态时噪声底放大倍率。</summary>
+#define SOUND_DETECT_OFF_RATIO (1.20f)
+/// <summary>单通道模式：进入“有声”状态时附加的固定偏移。</summary>
+#define SOUND_DETECT_ON_OFFSET (4.0f)
+/// <summary>单通道模式：退出“有声”状态时附加的固定偏移。</summary>
+#define SOUND_DETECT_OFF_OFFSET (2.0f)
+/// <summary>单通道模式：噪声底更新保护项与基准阈值的比例。</summary>
+#define SOUND_DETECT_NOISE_GUARD_SCALE (0.25f)
+/// <summary>单通道模式：仅在低于“开门限保留带”时允许更新噪声底。</summary>
+#define SOUND_DETECT_NOISE_HOLD_RATIO (0.85f)
+#else
+/// <summary>多通道模式：噪声底上升更新系数。</summary>
+#define SOUND_DETECT_NOISE_ALPHA_UP (0.015f)
+/// <summary>多通道模式：噪声底下降更新系数。</summary>
+#define SOUND_DETECT_NOISE_ALPHA_DOWN (0.03f)
 /// <summary>进入“有声”状态时噪声底放大倍率。</summary>
-#define SOUND_DETECT_ON_RATIO (2.1f)
+#define SOUND_DETECT_ON_RATIO (1.85f)
 /// <summary>退出“有声”状态时噪声底放大倍率。</summary>
-#define SOUND_DETECT_OFF_RATIO (1.55f)
+#define SOUND_DETECT_OFF_RATIO (1.40f)
 /// <summary>进入“有声”状态时附加的固定偏移。</summary>
-#define SOUND_DETECT_ON_OFFSET (8.0f)
+#define SOUND_DETECT_ON_OFFSET (6.0f)
 /// <summary>退出“有声”状态时附加的固定偏移。</summary>
-#define SOUND_DETECT_OFF_OFFSET (4.0f)
+#define SOUND_DETECT_OFF_OFFSET (3.0f)
+/// <summary>多通道模式：噪声底更新保护项与基准阈值的比例。</summary>
+#define SOUND_DETECT_NOISE_GUARD_SCALE (0.35f)
+/// <summary>多通道模式：噪声底更新保持比例。</summary>
+#define SOUND_DETECT_NOISE_HOLD_RATIO (1.0f)
+#endif
 
 /*==================== TDOA 联合判定参数 ====================*/
 /// <summary>TDOA 可信度的最小有效门限。</summary>
-#define SOUND_DETECT_TDOA_CONFIDENCE_MIN (1.25f)
-/// <summary>连续低可信帧达到该值后强制判定为无声。</summary>
+#define SOUND_DETECT_TDOA_CONFIDENCE_MIN (1.10f)
+/// <summary>连续低可信帧计数告警阈值（不直接强制关断门控）。</summary>
 #define SOUND_DETECT_TDOA_BAD_FRAME_LIMIT (3U)
+/// <summary>声音刚进入时的 TDOA 评估宽限帧数，避免启动阶段闭锁。</summary>
+#define SOUND_DETECT_TDOA_GRACE_FRAMES (12U)
 
 /*==================== 运行时状态量 ====================*/
 /// <summary>当前声音存在状态（1=有声，0=无声）。</summary>
@@ -43,6 +70,8 @@ static float filtered_rms = 0.0f;
 static uint8_t rms_initialized = 0U;
 /// <summary>连续低 TDOA 可信度帧计数。</summary>
 static uint8_t low_confidence_streak = 0U;
+/// <summary>当前连续“有声”帧计数，用于 TDOA 评估宽限。</summary>
+static uint8_t sound_present_frame_count = 0U;
 
 /*==================== 诊断统计 ====================*/
 /// <summary>输入参数异常计数（空指针或 size=0）。</summary>
@@ -100,6 +129,7 @@ void SoundDetect_Init(void) {
     filtered_rms = 0.0f;
     rms_initialized = 0U;
     low_confidence_streak = 0U;
+    sound_present_frame_count = 0U;
     LED_Off();
     Debug_Print("SoundDetect init, threshold=%d\r\n", detect_threshold);
 }
@@ -149,15 +179,20 @@ void SoundDetect_ProcessMulti(const uint16_t *ch0, const uint16_t *ch1,
         filtered_rms = (float)(filter_alpha * filtered_rms + (1.0 - filter_alpha) * frame_rms);
     }
 
-    raw_amplitude = (uint16_t)(frame_rms + 0.5f);
-    filtered_amplitude = (uint16_t)(filtered_rms + 0.5f);
+    raw_amplitude = lroundf(frame_rms);
+    filtered_amplitude = lroundf(filtered_rms);
 
-    // 仅在当前能量不高于“疑似有声”上界时更新噪声底，避免被强声污染。
+    // 仅在“无声且低能”条件下更新噪声底；单通道下进一步抑制窄带稳定声源对噪声底的污染。
     const float base_threshold = (float)detect_threshold;
-    const float noise_update_guard = base_threshold * 0.5f;
-    if (filtered_rms < (noise_floor_rms * SOUND_DETECT_ON_RATIO + noise_update_guard)) {
-        noise_floor_rms = (1.0f - SOUND_DETECT_NOISE_ALPHA) * noise_floor_rms
-                          + SOUND_DETECT_NOISE_ALPHA * filtered_rms;
+    const float noise_update_guard = base_threshold * SOUND_DETECT_NOISE_GUARD_SCALE;
+    const float noise_update_limit = noise_floor_rms * SOUND_DETECT_ON_RATIO + noise_update_guard;
+    const float hold_limit = (noise_floor_rms * SOUND_DETECT_ON_RATIO + SOUND_DETECT_ON_OFFSET)
+                             * SOUND_DETECT_NOISE_HOLD_RATIO;
+    if (!sound_present && filtered_rms < noise_update_limit && filtered_rms < hold_limit) {
+        const float noise_alpha = (filtered_rms >= noise_floor_rms)
+                                  ? SOUND_DETECT_NOISE_ALPHA_UP
+                                  : SOUND_DETECT_NOISE_ALPHA_DOWN;
+        noise_floor_rms += noise_alpha * (filtered_rms - noise_floor_rms);
     }
 
     float threshold_on = noise_floor_rms * SOUND_DETECT_ON_RATIO + SOUND_DETECT_ON_OFFSET;
@@ -181,21 +216,30 @@ void SoundDetect_ProcessMulti(const uint16_t *ch0, const uint16_t *ch1,
     }
 
     if (next_present) {
-        // 在“有声候选”下联动 TDOA 置信度，连续异常帧达到上限时撤销有声判定。
-        if (!tdoa_valid || tdoa_confidence < SOUND_DETECT_TDOA_CONFIDENCE_MIN) {
-            if (low_confidence_streak < 255U) {
-                low_confidence_streak++;
-            }
-        } else {
-            low_confidence_streak = 0U;
+        // TDOA 仅用于“有声状态质量评估”，不直接硬切断能量门控，避免闭锁。
+        if (sound_present_frame_count < 255U) {
+            sound_present_frame_count++;
         }
 
-        if (low_confidence_streak >= SOUND_DETECT_TDOA_BAD_FRAME_LIMIT) {
-            next_present = 0U;
+        if (sound_present_frame_count <= SOUND_DETECT_TDOA_GRACE_FRAMES) {
+            low_confidence_streak = 0U;
+        } else {
+            if (!tdoa_valid || tdoa_confidence < SOUND_DETECT_TDOA_CONFIDENCE_MIN) {
+                if (low_confidence_streak < 255U) {
+                    low_confidence_streak++;
+                }
+                if (low_confidence_streak == SOUND_DETECT_TDOA_BAD_FRAME_LIMIT) {
+                    Debug_Print("TDOA weak after grace, rms=%d nf=%d conf=%.2f\r\n",
+                                filtered_amplitude, lroundf(noise_floor_rms), (double)tdoa_confidence);
+                }
+            } else {
+                low_confidence_streak = 0U;
+            }
         }
     } else {
-        // 当前判定无声时清空低置信度累计，避免跨段误触发。
+        // 当前判定无声时清空 TDOA 质量统计，避免跨段误触发。
         low_confidence_streak = 0U;
+        sound_present_frame_count = 0U;
     }
 
     // 仅在状态翻转时更新 LED 并打印日志，减少重复输出。

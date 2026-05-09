@@ -11,6 +11,7 @@ static uint8_t initialized = 0;
 static int16_t last_angle = -1;
 static float last_distance = -1.0f;
 static uint8_t last_valid = 0;
+static uint8_t last_sound_present = 0;
 
 // 坐标宏
 #define SCREEN_W 128
@@ -61,13 +62,14 @@ void UI_Init(void) {
     }
 }
 
-void UI_UpdateDirection(float angle, float distance, uint8_t valid) {
+void UI_UpdateDirection(float angle, float distance, uint8_t valid, uint8_t sound_present) {
     if (!initialized) return;
 
     // 如果角度整数部分没变，且距离整数部分没变，且有效状态没变，则跳过（避免重复擦写）
     int16_t curr_angle_int = (int16_t)angle;
     int16_t curr_dist_int = (int16_t)(distance + 0.5f);
-    if (curr_angle_int == last_angle && curr_dist_int == (uint16_t)last_distance && valid == last_valid) {
+    if (curr_angle_int == last_angle && curr_dist_int == (uint16_t)last_distance &&
+        valid == last_valid && sound_present == last_sound_present) {
         return;
     }
 
@@ -82,11 +84,15 @@ void UI_UpdateDirection(float angle, float distance, uint8_t valid) {
         u8g2_SetDrawColor(&u8g2, 1);  // 恢复前景色
     }
 
-    // 2. 清除旧数字区域（矩形填充背景色）
-    // u8g2_SetDrawColor(&u8g2, 0);
-    // u8g2_DrawBox(&u8g2, ANGLE_VAL_X-2, ANGLE_Y-9, 30, 13);
-    // u8g2_DrawBox(&u8g2, DIST_VAL_X-2, DIST_Y-9, 40, 13);
-    // u8g2_SetDrawColor(&u8g2, 1);
+    // 2. 清除动态文本区域，避免状态切换残影
+    u8g2_SetDrawColor(&u8g2, 0);
+    u8g2_DrawBox(&u8g2, TEXT_AREA_START_X, 1, SCREEN_W - TEXT_AREA_START_X - 1, SCREEN_H - 2);
+    u8g2_SetDrawColor(&u8g2, 1);
+    u8g2_DrawLine(&u8g2, SEP_X, 0, SEP_X, SCREEN_H);
+    u8g2_DrawLine(&u8g2, SEP_X + 2, 32, SCREEN_W - 2, 32);
+    u8g2_SetFont(&u8g2, u8g2_font_6x10_tf);
+    u8g2_DrawUTF8(&u8g2, ANGLE_LABEL_X, ANGLE_Y-2, "Angle:");
+    u8g2_DrawUTF8(&u8g2, DIST_LABEL_X, DIST_Y-2, "Dist:");
 
     // 3. 画新指针（如果有效）
     if (valid) {
@@ -97,11 +103,16 @@ void UI_UpdateDirection(float angle, float distance, uint8_t valid) {
         u8g2_DrawDisc(&u8g2, x_end, y_end, 2, U8G2_DRAW_ALL);
     }
 
-    // 4. 若无效，可覆盖显示 "No Signal"
+    // 4. 无角度解时按声音状态显示提示文案
     if (!valid) {
         u8g2_SetFont(&u8g2, u8g2_font_6x10_tf);
-        u8g2_DrawUTF8(&u8g2, ANGLE_LABEL_X, ANGLE_Y+10, "No Signal");
-        u8g2_DrawUTF8(&u8g2, DIST_LABEL_X, DIST_Y+10, "No Signal");
+        if (sound_present) {
+            u8g2_DrawUTF8(&u8g2, ANGLE_LABEL_X, ANGLE_Y+10, "Solving...");
+            u8g2_DrawUTF8(&u8g2, DIST_LABEL_X, DIST_Y+10, "Hold source");
+        } else {
+            u8g2_DrawUTF8(&u8g2, ANGLE_LABEL_X, ANGLE_Y+10, "No Signal");
+            u8g2_DrawUTF8(&u8g2, DIST_LABEL_X, DIST_Y+10, "No Signal");
+        }
     } else
     {
         // 5. 写新数字
@@ -126,4 +137,5 @@ void UI_UpdateDirection(float angle, float distance, uint8_t valid) {
     last_angle = curr_angle_int;
     last_distance = curr_dist_int;
     last_valid = valid;
+    last_sound_present = sound_present;
 }
